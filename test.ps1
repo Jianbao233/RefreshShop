@@ -34,8 +34,8 @@ try {
     $result | Add-Member -NotePropertyName gameSha256 -NotePropertyValue (Get-FileHash -LiteralPath (Join-Path $GameDataDir 'sts2.dll')).Hash
     $result | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $env:REFRESHSHOP_TEST_REPORT -Encoding utf8
     Get-Content -LiteralPath $env:REFRESHSHOP_TEST_REPORT
-    $unexpected = Select-String -LiteralPath $log -Pattern '^ERROR:' | Where-Object {
-        $_.Line -notmatch '^ERROR: \[RefreshShop\] (Refresh cancelled: (Only the local player|Injected|No allowed)|Gold synchronization failed;.*Injected)'
+    $unexpected = Select-String -LiteralPath $log -Pattern '^(ERROR:|\[ERROR\])' | Where-Object {
+        $_.Line -notmatch '^ERROR: \[RefreshShop\] (Refresh cancelled: (Only the local player|Injected|No allowed)|Gold synchronization failed;.*Injected|Purchase interrupted; further refreshed-item purchases and refreshes are blocked\. Injected transport failure$)'
     }
     if ($unexpected) { $unexpected | ForEach-Object Line; throw "Unexpected runtime errors: $log" }
     if (!$result.pass -or $process.ExitCode -ne 0) { throw "Native tests failed: $log" }

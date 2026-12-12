@@ -12,6 +12,7 @@ internal sealed class TestNet : INetGameService
     internal TestNet Peer;
     internal readonly List<INetMessage> Sent = new();
     internal bool FailSend;
+    internal int FailAfterMessages = int.MaxValue;
     private readonly Dictionary<Type, List<Delegate>> _handlers = new();
     public ulong NetId { get; set; }
     public bool IsConnected { get; set; } = true;
@@ -25,7 +26,7 @@ internal sealed class TestNet : INetGameService
     public void SendMessage<T>(T message, ulong playerId) where T : INetMessage => SendMessage(message);
     public void SendMessage<T>(T message) where T : INetMessage
     {
-        if (FailSend) throw new IOException("Injected transport failure");
+        if (FailSend || Sent.Count >= FailAfterMessages) throw new IOException("Injected transport failure");
         Sent.Add(message);
         if (Peer == null) return;
         var writer = new PacketWriter();

@@ -6,14 +6,21 @@ namespace RefreshShop;
 
 internal static class ShopRefreshService
 {
-    private sealed class State { public object Rng; public bool Busy; public bool SyncUncertain; public string Failure; }
+    private sealed class State { public object Rng; public bool Busy; public bool SyncUncertain; public bool Refreshed; public string Failure; }
     private static readonly ConditionalWeakTable<object, State> States = new();
     internal static bool IsBusy(object inventory) => States.GetOrCreateValue(inventory).Busy;
     internal static bool IsAvailable(object inventory) => !States.GetOrCreateValue(inventory).SyncUncertain;
     internal static string LastFailure(object inventory) => States.GetOrCreateValue(inventory).Failure;
+    internal static bool HasRefreshed(object inventory) => States.GetOrCreateValue(inventory).Refreshed;
+    internal static void Block(object inventory, Exception error)
+    {
+        var state = States.GetOrCreateValue(inventory);
+        state.SyncUncertain = true;
+        state.Failure = "purchase/sync: " + error.GetBaseException().Message;
+    }
 
     // Local inventory only. Native RewardSynchronizer sends GoldLostMessage;
-    // purchases retain their native RewardObtainedMessage path, including on unmodded peers.
+    // Newer games use MerchantPurchaseBridge for purchases after a local refresh.
     internal static async Task<bool> RefreshAsync(object inventory)
     {
         var state = States.GetOrCreateValue(inventory);
@@ -24,11 +31,18 @@ internal static class ShopRefreshService
         RefreshPlan plan = null;
         object player = null, history = null;
         int goldBefore = 0, spentBefore = 0;
-        bool paymentStarted = false, committed = false;
+        bool paymentStarted = false, committed = false, purchaseLock = false;
         try
         {
             player = GameApi.Player(inventory);
             if (!GameApi.IsLocal(player)) throw new InvalidOperationException("Only the local player's inventory can be refreshed.");
+            if (GameApi.UsesMerchantPurchaseSync && (bool)GameApi.Get(inventory, "IsBlitzShop")) return false;
+            if (!GameApi.CanUseMerchantResults) return false;
+            if (GameApi.UsesMerchantPurchaseSync)
+            {
+                purchaseLock = (bool)GameApi.Call(inventory, "TryBeginPurchase");
+                if (!purchaseLock) return false;
+            }
             RefreshCounter.Bind(inventory);
             if (!RefreshCounter.CanRefresh()) return false;
             var cost = RefreshShopConfig.Cost;
@@ -59,6 +73,7 @@ internal static class ShopRefreshService
             // A send can reach peers before throwing. Never refund/retry an ambiguous send.
             plan.Commit();
             committed = true;
+            state.Refreshed = true;
             state.Rng = plan.NextRng;
             RefreshCounter.ConsumeOne();
             if (cost > 0)
@@ -67,7 +82,7 @@ internal static class ShopRefreshService
                 catch (Exception ex)
                 {
                     state.SyncUncertain = true;
-                    RefreshShopLog.Error("Gold synchronization failed; reconnect before refreshing again. " + ex.GetBaseException().Message);
+                    RefreshShopLog.Error("Gold synchronization failed; further refreshes are blocked for this inventory. " + ex.GetBaseException().Message);
                 }
             }
             RefreshShopLog.Info($"Refresh committed: slots={plan.Changes.Count}, cost={cost}, nativeSync={!state.SyncUncertain}.");
@@ -89,6 +104,10 @@ internal static class ShopRefreshService
             RefreshShopLog.Error("Refresh cancelled: " + ex.GetBaseException().Message + "\nStage=" + stage + "\n" + ex);
             return false;
         }
-        finally { state.Busy = false; }
+        finally
+        {
+            if (purchaseLock) GameApi.Call(inventory, "EndPurchase");
+            state.Busy = false;
+        }
     }
 }

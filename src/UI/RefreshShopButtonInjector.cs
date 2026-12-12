@@ -28,6 +28,8 @@ internal static class RefreshShopButtonInjector
                 return;
             }
 
+            if (GameApi.UsesMerchantPurchaseSync && (bool)GameApi.Get(GameApi.Inventory(nMerchantInventory), "IsBlitzShop")) return;
+
             var type = nMerchantInventory.GetType();
 
             // 读取 _cardRemovalNode

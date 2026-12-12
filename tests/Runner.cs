@@ -18,6 +18,16 @@ using Environment = System.Environment;
 public partial class Runner : Node
 {
     private int _assertions;
+    private static object CreateAscension(RunState run)
+    {
+        var type = typeof(MegaCrit.Sts2.Core.Entities.Ascension.AscensionManager);
+        var legacy = type.GetConstructor(new[] { typeof(int) });
+        return legacy != null ? legacy.Invoke(new object[] { 0 })
+            : Activator.CreateInstance(type, new object[] { run.GameMode, 0 });
+    }
+    private static Task<bool> Purchase(MerchantInventory inventory, MerchantEntry entry) => GameApi.UsesMerchantPurchaseSync
+        ? MerchantPurchaseBridge.PurchaseAsync(inventory, entry)
+        : (Task<bool>)GameApi.Call(entry, "OnTryPurchaseWrapper", inventory, false);
     private readonly List<string> _passed = new();
     public override async void _Ready()
     {
@@ -78,6 +88,7 @@ public partial class Runner : Node
             _passed.Add("rollback and no-refill");
             Pools();
             await Network();
+            if (GameApi.UsesMerchantPurchaseSync) await PurchaseBoundaries();
             await NativeUi();
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             Write(true, null);

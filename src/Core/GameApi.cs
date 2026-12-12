@@ -51,6 +51,11 @@ internal static class GameApi
     public static string Id(object model) => (string)Get(Get(model, "Id"), "Entry");
     public static object Clone(object value) => Method(typeof(object), "MemberwiseClone").Invoke(value, null);
     public static object RunManager => Get(Type("Runs.RunManager"), "Instance");
+    public static bool UsesMerchantPurchaseSync => Find("MegaCrit.Sts2.Core.Multiplayer.Game.MerchantSynchronizer") != null;
+    // Native result messages are forbidden during combat. Reject before changing
+    // inventory or gold, including the interval where a room transition snapshots players.
+    public static bool CanUseMerchantResults => (!UsesMerchantPurchaseSync || !(bool)Get(RunManager, "IsPotionUseLocked"))
+        && !(bool)Get(Get(Type("Combat.CombatManager"), "Instance"), "IsInProgress");
     public static bool IsLocal(object player) => (bool)Call(Type("Context.LocalContext"), "IsMe", player);
     public static object Inventory(object node) => Get(node, "Inventory");
     public static object Player(object inventory) => Get(inventory, "Player");

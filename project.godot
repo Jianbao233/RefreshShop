@@ -6,4 +6,4 @@ config/name="RefreshShop"
 config/features=PackedStringArray("4.5", "C#")
 
 [dotnet]
-project/assembly_name="RefreshShop"
+project/assembly_name="RefreshShop.Impl"

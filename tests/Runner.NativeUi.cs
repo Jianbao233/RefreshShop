@@ -4,6 +4,7 @@ using MegaCrit.Sts2.Core.ControllerInput;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Runs;
@@ -15,9 +16,10 @@ public partial class Runner
 {
     private async Task NativeUi()
     {
-        // Match the actual fallback ModManager loader. Deferred init must not call PatchAll again.
-        var harmony = new Harmony("@Bilibili我叫煎包.RefreshShop");
-        harmony.PatchAll(typeof(RefreshShopMod).Assembly);
+        // The version loader calls this entry. Repeated calls must not duplicate patches.
+        RefreshShopMod.Initialize();
+        RefreshShopMod.Initialize();
+        var harmony = new Harmony(RefreshShopMod.ModId);
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         var init = GameApi.Method(GameApi.Type("Nodes.Screens.Shops.NMerchantInventory"), "Initialize",
@@ -95,6 +97,32 @@ public partial class Runner
                         "filtered potion slots remain intact after mouse refresh");
                 }
                 finally { MerchantBlacklist.Core.BlacklistStore.BlockPotions = false; }
+
+                var cardSlot = inv.ColorlessCardEntries[0];
+                var originalCard = cardSlot.CreationResult;
+                var originalPrice = cardSlot.Cost;
+                var rarity = GameApi.Read(cardSlot, "_cardRarity");
+                var cardPool = GameApi.Items(GameApi.Read(cardSlot, "_cardPool")).Cast<CardModel>().ToArray();
+                var blocked = cardPool.Where(card => card.Rarity.Equals(rarity)).Select(card => card.Id.Entry).ToHashSet();
+                Check(blocked.Count > 0 && cardPool.Any(card => !blocked.Contains(card.Id.Entry)), "fixture exhausts only the required rarity");
+                MerchantBlacklist.Core.BlacklistStore.BlockedCards = blocked;
+                try
+                {
+                    var otherCard = inv.ColorlessCardEntries[1].CreationResult;
+                    var potion = inv.PotionEntries[0].Model;
+                    var shopRelic = inv.RelicEntries[2].Model;
+                    Click();
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    Check(RefreshCounter.RemainingUses == count - 4 && !button.GetNode<Label>("Label").Text.StartsWith("Refresh failed"),
+                        "mouse refresh succeeds with an exhausted rarity");
+                    Check(ReferenceEquals(cardSlot.CreationResult, originalCard) && cardSlot.Cost == originalPrice,
+                        "exhausted rarity preserves the original card and price");
+                    Check(inv.ColorlessCardEntries[1].CreationResult != otherCard && inv.PotionEntries[0].Model != potion
+                        && inv.RelicEntries[2].Model != shopRelic, "other card, potion and relic slots still refresh");
+                }
+                finally { MerchantBlacklist.Core.BlacklistStore.BlockedCards.Clear(); }
+                _passed.Add("native button refresh preserves an exhausted card slot and refreshes other stock");
+
                 var remainingBeforeFailure = RefreshCounter.RemainingUses;
                 var failure = new Harmony("RefreshShop.Tests.UiFailure");
                 var failTarget = typeof(MerchantPotionEntry).GetMethod("CalcCost");

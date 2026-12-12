@@ -30,7 +30,7 @@ public partial class Runner
             using var receiver = new RewardSynchronizer(new RunLocationTargetedMessageBuffer(peerNet), peerNet, peerRun, 22);
             var manager = RunManager.Instance;
             GameApi.Set(manager, "State", run);
-            GameApi.Set(manager, "AscensionManager", new MegaCrit.Sts2.Core.Entities.Ascension.AscensionManager(0));
+            GameApi.Set(manager, "AscensionManager", (MegaCrit.Sts2.Core.Entities.Ascension.AscensionManager)CreateAscension(run));
             GameApi.Set(manager, "NetService", net);
             GameApi.Set(manager, "RewardSynchronizer", sync);
             player.Gold = replica.Gold = 2000;
@@ -50,17 +50,17 @@ public partial class Runner
 
             var card = inventory.CharacterCardEntries[0];
             var cardId = card.CreationResult.Card.Id;
-            Check(await card.OnTryPurchaseWrapper(inventory), "native card purchase");
+            Check(await Purchase(inventory, card), "native card purchase");
             await ToSignal(GetTree(), Godot.SceneTree.SignalName.ProcessFrame);
             Check(player.Gold == replica.Gold, "purchase gold agrees with vanilla peer");
             Check(player.Deck.Cards.Last().Id == cardId && replica.Deck.Cards.Last().Id == cardId, "purchased card decoded and added on vanilla peer");
             Check(net.Sent.All(m => m.GetType().Assembly == typeof(Player).Assembly), "no custom network messages");
             var potion = inventory.PotionEntries[0]; var potionId = potion.Model.Id;
-            Check(await potion.OnTryPurchaseWrapper(inventory), "native potion purchase");
+            Check(await Purchase(inventory, potion), "native potion purchase");
             await ToSignal(GetTree(), Godot.SceneTree.SignalName.ProcessFrame);
             Check(replica.Potions.Any(p => p?.Id == potionId) && player.Gold == replica.Gold, "potion and cost agree on vanilla receiver");
             var relic = inventory.RelicEntries[0]; var relicId = relic.Model.Id;
-            Check(await relic.OnTryPurchaseWrapper(inventory), "native relic purchase");
+            Check(await Purchase(inventory, relic), "native relic purchase");
             await ToSignal(GetTree(), Godot.SceneTree.SignalName.ProcessFrame);
             Check(replica.Relics.Any(r => r.Id == relicId) && player.Gold == replica.Gold, "relic and cost agree on vanilla receiver");
             _passed.Add(side + " only installation: native gold/card packet roundtrip and peer application");

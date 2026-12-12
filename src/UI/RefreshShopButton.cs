@@ -72,7 +72,7 @@ public partial class RefreshShopButton : Control
             && ShopRefreshService.IsAvailable(_inventory) && GameApi.Gold(_player) >= RefreshShopConfig.Cost;
         GameApi.Call(NativeButton, "SetEnabled", enabled);
         NativeButton.TooltipText = !ShopRefreshService.IsAvailable(_inventory)
-            ? (Chinese ? "金币同步失败，请重新连接。" : "Gold sync failed. Please reconnect.")
+            ? (Chinese ? "商店同步中断，已停止继续刷新。" : "Shop synchronization was interrupted. Further refreshes are blocked.")
             : !RefreshCounter.CanRefresh() ? (Chinese ? "本商店的刷新次数已用完。" : "No refreshes left in this shop.")
             : GameApi.Gold(_player) < RefreshShopConfig.Cost ? (Chinese ? "金币不足。" : "Not enough gold.")
             : _refreshFailed ? (Chinese ? "刷新未完成：" : "Refresh failed: ") + ShopRefreshService.LastFailure(_inventory)

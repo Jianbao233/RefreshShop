@@ -1,5 +1,6 @@
 # Godot / .NET build outputs
 .godot/
+.publish/
 bin/
 obj/
 *.dll

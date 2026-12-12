@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 
 namespace RefreshShop;
 
@@ -38,7 +40,9 @@ internal sealed class RefreshPlan
                 foreach (var entry in GameApi.Items(GameApi.Read(inventory, field)))
                 {
                     var copy = GameApi.Clone(entry);
-                    if (field.Contains("Card")) GameApi.Write(copy, "_inventory", shadow);
+                    // Older games store the containing inventory; newer games pass it to Populate.
+                    if (field.Contains("Card") && !GameApi.UsesMerchantPurchaseSync)
+                        GameApi.Write(copy, "_inventory", shadow);
                     copies.Add(copy);
                 }
             }
@@ -166,12 +170,41 @@ internal sealed class RefreshPlan
                 var array = Array.CreateInstance(GameApi.Type("Models.CardModel"), pool.Length);
                 for (int j = 0; j < pool.Length; j++) array.SetValue(pool[j], j);
                 poolField.SetValue(entry, array);
-                GameApi.Call(entry, "Populate");
+                try
+                {
+                    if (GameApi.UsesMerchantPurchaseSync) GameApi.Call(entry, "Populate", shadow);
+                    else GameApi.Call(entry, "Populate");
+                }
+                catch (TargetInvocationException ex) when (IsExhaustedCardSlot(ex.InnerException))
+                {
+                    // Both native failure paths occur before assigning a new CreationResult or price.
+                    continue;
+                }
                 var card = GameApi.Get(GameApi.Get(entry, "CreationResult"), "Card");
                 if (BlacklistBridge.IsBanned("Card", card)) throw new InvalidOperationException("A card hook produced a blocked card.");
                 Add(originals[i], entry, "CreationResult");
             }
         }
+    }
+
+    private static bool IsExhaustedCardSlot(Exception error)
+    {
+        if (error is not (InvalidOperationException or NullReferenceException)) return false;
+
+        var trace = new StackTrace(error);
+        var origin = trace.GetFrame(0)?.GetMethod();
+        static bool IsMerchantFactory(MethodBase method) => method?.Name == "CreateForMerchant"
+            && method.DeclaringType?.FullName == "MegaCrit.Sts2.Core.Factories.CardFactory";
+
+        // The type overload reports exhaustion directly. The rarity overload passes
+        // the empty selection to RunState.CreateCard, where the null is dereferenced.
+        if (error is InvalidOperationException)
+            return IsMerchantFactory(origin) && error.Message.StartsWith(
+                "Can't generate valid rarity for merchant card type ", StringComparison.Ordinal);
+
+        var caller = trace.GetFrame(1)?.GetMethod();
+        return origin?.Name == "CreateCard" && origin.DeclaringType?.FullName == "MegaCrit.Sts2.Core.Runs.RunState"
+            && IsMerchantFactory(caller) && caller.GetParameters()[^1].ParameterType.Name == "CardRarity";
     }
 
     private void Add(object entry, object shadow, string property)

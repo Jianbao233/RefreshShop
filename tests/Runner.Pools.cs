@@ -32,7 +32,7 @@ public partial class Runner
                 Check(Rng(player) == before, "all roles retain original RNGs");
             }
         }
-        _passed.Add("all playable characters with none/all unlocks: 50 native refreshes");
+        _passed.Add("all playable characters with none/all unlocks: " + ModelDb.AllCharacters.Count(c => c is not Deprived) * 10 + " native refreshes");
         RegisteredModRelicPool();
 
         var p = Player.CreateForNewRun<Ironclad>(UnlockState.all, 11);
@@ -52,7 +52,52 @@ public partial class Runner
         }
         finally { MerchantBlacklist.Core.BlacklistStore.BlockPotions = false; }
         _passed.Add("empty potion pool preserves affected slots and permits the remaining refresh");
+        ExhaustedCardType(inventory, p);
     }
+
+    private void ExhaustedCardType(MerchantInventory inventory, Player player)
+    {
+        var slot = inventory.CharacterCardEntries[0];
+        var type = GameApi.Read(slot, "_cardType");
+        var pool = GameApi.Items(GameApi.Read(slot, "_cardPool")).Cast<CardModel>().ToArray();
+        var blocked = pool.Where(card => card.Type.Equals(type)).Select(card => card.Id.Entry).ToHashSet();
+        Check(blocked.Count > 0 && pool.Any(card => !blocked.Contains(card.Id.Entry)), "fixture exhausts only the required card type");
+        MerchantBlacklist.Core.BlacklistStore.BlockedCards = blocked;
+        try
+        {
+            GameApi.Set(slot, "CreationResult", null);
+            var cost = GameApi.Read(slot, "_cost");
+            var before = Rng(player);
+            var plan = RefreshPlan.Prepare(inventory, true, player.PlayerRng.ToSerializable());
+            Check(plan.Changes.All(change => change.Entry != slot) && plan.Changes.Any(change => change.Entry is MerchantCardEntry),
+                "an exhausted card type skips that slot and still refreshes other cards");
+            plan.Apply(); plan.Commit();
+            Check(!slot.IsStocked && Equals(GameApi.Read(slot, "_cost"), cost) && Rng(player) == before,
+                "an exhausted refill stays empty without changing its price or the game's RNG");
+        }
+        finally { MerchantBlacklist.Core.BlacklistStore.BlockedCards.Clear(); }
+        _passed.Add("empty card type preserves a purchased slot during refill");
+
+        var harmony = new HarmonyLib.Harmony("RefreshShop.Tests.CardFactoryError");
+        var calcCost = typeof(MerchantCardEntry).GetMethod(nameof(MerchantCardEntry.CalcCost));
+        var inventoryBeforeFailure = Items(inventory);
+        var rngBeforeFailure = Rng(player);
+        harmony.Patch(calcCost, prefix: new HarmonyLib.HarmonyMethod(typeof(Runner), nameof(FailCardPricing)));
+        try
+        {
+            var unexpected = RefreshPlan.Prepare(inventory, true, player.PlayerRng.ToSerializable());
+            unexpected.Rollback();
+            throw new Exception("unrelated card errors must cancel the refresh");
+        }
+        catch (Exception error) when (error.GetBaseException() is NullReferenceException)
+        {
+            Check(Equals(error.Data["RefreshShopStage"], "cards") && Items(inventory) == inventoryBeforeFailure
+                && Rng(player) == rngBeforeFailure, "unrelated card error cancels the refresh without modifying stock");
+        }
+        finally { harmony.UnpatchAll(harmony.Id); }
+    }
+
+    private static void FailCardPricing() => throw new NullReferenceException("Injected card pricing failure");
 
     private void RegisteredModRelicPool()
     {
@@ -144,9 +189,10 @@ namespace MerchantBlacklist.Core
     public static class BlacklistStore
     {
         public static bool BlockPotions;
+        public static HashSet<string> BlockedCards = new();
         public static HashSet<string> BlockedRelics = new();
         public static bool IsRelicBanned(string id) => BlockedRelics.Contains(id);
         public static bool IsPotionBanned(string id) => BlockPotions;
-        public static bool IsCardBanned(string id) => false;
+        public static bool IsCardBanned(string id) => BlockedCards.Contains(id);
     }
 }

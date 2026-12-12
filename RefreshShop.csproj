@@ -3,12 +3,13 @@
     <TargetFramework>net8.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <RootNamespace>RefreshShop</RootNamespace>
-    <AssemblyName>RefreshShop</AssemblyName>
+    <AssemblyName>RefreshShop.Impl</AssemblyName>
     <!-- The manifest is the version source for DLL, staging and local archives. -->
     <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/mod_manifest.json')), '(?&lt;=&quot;version&quot;: &quot;)[^&quot;]+').Value)</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
+    <Compile Remove="loader/**/*.cs" />
     <InternalsVisibleTo Include="RefreshShop.Tests" />
     <PackageReference Include="Lib.Harmony" Version="2.3.3" />
   </ItemGroup>
