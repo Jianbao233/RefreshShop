@@ -1,6 +1,8 @@
 # RefreshShop
 
-《杀戮尖塔 2》商店刷新 Mod。当前版本：**0.3.5**。[Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3747499124)
+《杀戮尖塔 2》商店刷新 Mod。当前源码版本 **0.3.6**。[Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3747499124)
+
+0.3.6 适配游戏 0.115.0 的联机路线投票。刷新或购买已刷新商品前会自动撤回自己的路线票，交易结束后可以重新投票。队伍开始过图后，商店拒绝新的刷新和购买。新增独立的第三方遗物开关，异常遗物会被跳过。
 
 0.3.5 修复卡槽没有合法候选时整次刷新失败的问题。该槽保留原卡和价格，已买空的槽位保持为空，其他商品照常刷新。
 
@@ -20,7 +22,7 @@
 
 ```text
 RefreshShop/
-├── mod_manifest.json              统一版本 0.3.5，最低游戏版本 0.107.1
+├── mod_manifest.json              统一版本 0.3.6，最低游戏版本 0.107.1
 ├── RefreshShop.dll                版本启动器
 └── bin/
     ├── g0.107.1/RefreshShop.Impl.dll
@@ -36,6 +38,11 @@ RefreshShop/
 | 每次刷新价格 | 25 金币 | 0–999；0 表示免费 |
 | 补回已购买的空槽 | 关闭 | 开启时刷新也补货 |
 | 允许刷出其他角色遗物 | 关闭 | 开启时加入其他角色已解锁的遗物，仍受商店与黑名单限制 |
+| 允许刷出第三方 Mod 遗物 | 开启 | 关闭后排除由其他 Mod 定义的候选遗物，包括注入原版池的遗物 |
+
+两个遗物开关独立生效。例如，开启跨角色、关闭第三方遗物，可以刷出其他原版角色的遗物。旧设置缺少第三方遗物开关时默认开启。开关只影响刷新候选，不会删除当前商品或已持有遗物，也不会改变原版进店与快递员补货规则。
+
+个别 Mod 遗物无法判断资格、生成或定价时，刷新会跳过该遗物，在日志记录来源和原因。某个 Mod 池无法列出候选时会跳过受影响的池。找不到合法替代品的槽位保留原商品和价格，其他槽位照常刷新。
 
 按钮使用游戏 `NPauseMenuButton`，保留原生声音、动画和鼠标／手柄输入，并显示次数和费用。重开同一份商店库存不会重置次数；次数属于本次运行中的库存实例，不写入存档。修改次数上限会重置当前商店的剩余次数。
 
@@ -44,6 +51,8 @@ RefreshShop/
 候选药水不足时，受影响槽位保留原样，其余商品继续刷新。刷新失败的悬浮提示包含阶段和原因，日志记录完整异常堆栈。
 
 ## 联机单端安装
+
+在 0.115.0，投票后回商店刷新或购买商品会撤回自己的路线票。星系仪等遗物需要选牌时，选完前不能重投。交易结束后需要手动重新投票。如果队伍已经出发，操作会取消，保留原金币、库存和剩余次数。旧版游戏没有撤票接口时沿用原有流程。
 
 主机或客机可以只在自己这端安装。刷新只修改安装者自己的库存，扣费与购买使用游戏原生金币／奖励同步，不添加网络消息类型或额外模型 ID。刷新使用独立随机状态，不推进原生随机流。
 
@@ -83,7 +92,7 @@ RefreshShop/
 # 配置的跨进程恢复、迁移和失败保护
 .\test-config.ps1
 
-# 完整包体加载：三个版本、0.111 两份构建、补丁回退和过旧版本拒绝
+# 完整包体加载，覆盖 0.107.1 到 0.115.0、补丁回退和过旧版本拒绝
 .\test-package.ps1
 
 # 游戏原生逻辑和 UI 场景，始终无头、静音
@@ -92,7 +101,10 @@ RefreshShop/
 # 两个独立无头进程，原生 ENet 真实传输；仅一端加载 Mod
 .\test-network.ps1
 
-# 0.113.0：遗物效果、快递员及下一场实际战斗
+# 0.115.0 路线投票与过图保护。也可用 -PackageDir 复测已构建的整个目录
+.\test-network.ps1 -VoteProtection -PackageDir '.publish\package\RefreshShop'
+
+# 遗物效果、快递员及下一场实际战斗
 .\test-network.ps1 -Effects -Courier -CombatRound
 .\test-network.ps1 -OtherCharacterRelics -CombatRound
 .\test-network.ps1 -Fool -Effects -CombatRound
@@ -104,7 +116,7 @@ RefreshShop/
 .\test-network.ps1 -RejoinInShop
 ```
 
-测试脚本的 `-GameDir`、`-GodotExe` 可指定游戏和 Mono Godot 路径。旧版 SDK 可用 `test.ps1 -GameDataDir <0.107.1 SDK目录> -LegacyApi` 验证接口；这仍使用已安装游戏的 PCK，不代表旧客户端完整视觉验收。双进程 ENet 测试针对 0.113.0 API。
+测试脚本的 `-GameDir`、`-GodotExe` 可指定游戏和 Mono Godot 路径。旧版 SDK 可用 `test.ps1 -GameDataDir <0.107.1 SDK目录> -LegacyApi` 验证接口。测试仍使用已安装游戏的 PCK，旧版客户端的完整画面需另外验证。双进程 ENet 测试使用 0.113.0 起的商店同步接口，撤票用例需要 0.115.0 的地图接口。
 
 默认构建组装到 `.publish/package/RefreshShop/`；`-Stage` 更新 `torelease/RefreshShop/`，`-Archive` 保存包含整个文件夹的 ZIP。迁移旧版扁平 staging 时先保存备份。部署会备份旧文件、核对完整包体哈希；`.publish/`、`torelease/` 和 `release/` 不进入 Git。测试使用独立临时配置和测试用户目录，不操作玩家正式存档。`SLAY_THE_SPIRE2_APPDATA` 是本 Mod 的配置测试入口，不是游戏存档目录开关。
 
