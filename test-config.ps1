@@ -38,8 +38,15 @@ void SetAll(int max, int cost, bool refill) {
     RitsuLibSettingsProvider.SetRitsuLibSettingInt("refresh_cost", cost);
     RitsuLibSettingsProvider.SetRitsuLibSettingBool("refresh_refills_purchased", refill);
 }
+const string modKey = "refresh_mod_relics";
+void ExpectRelics(bool other, bool mods) {
+    if (RefreshShopConfig.OtherCharacterRelics != other || RefreshShopConfig.ModRelics != mods ||
+        RitsuLibSettingsProvider.GetRitsuLibSettingBool(modKey) != mods ||
+        !Equals(RitsuLibSettingsProvider.GetRitsuLibSettingValue(modKey), mods))
+        throw new Exception($"{mode}: expected cross-character={other}, modded={mods}");
+}
 switch (mode) {
-    case "defaults": Expect(5,25,false); if (RefreshShopConfig.OtherCharacterRelics || File.Exists(path)) throw new Exception("Unexpected cross-character default or write"); break;
+    case "defaults": Expect(5,25,false); ExpectRelics(false,true); if (File.Exists(path)) throw new Exception("Unexpected write"); break;
     case "write": SetAll(12,7,true); Expect(12,7,true); break; // No debounce/save callback needed.
     case "read": Expect(12,7,true); break; // A separate process initializes static state from disk.
     case "protect": Legacy("5","25",false); RefreshShopConfig.Initialize(); RefreshShopConfig.RefreshFromModConfig(); Expect(12,7,true); break;
@@ -105,6 +112,53 @@ switch (mode) {
         if (!RefreshShopConfig.OtherCharacterRelics) throw new Exception("Fourth key did not migrate");
         Expect(12,7,true);
         break;
+    case "mods-upgrade":
+        Seed("{\"schema_version\":1,\"refresh_max_uses\":12,\"refresh_cost\":7,\"refresh_refills_purchased\":true,\"refresh_other_character_relics\":true}");
+        Expect(12,7,true); ExpectRelics(true,true);
+        RefreshShopConfig.Initialize();
+        ExpectRelics(true,true);
+        var entry = ModConfig.ModConfigApi.Entry(modKey);
+        var page = JsonSerializer.SerializeToElement(RitsuLibSettingsProvider.CreateRitsuLibSettingsSchema());
+        var toggle = page.GetProperty("pages")[0].GetProperty("sections")[0].GetProperty("entries")
+            .EnumerateArray().Single(e => e.GetProperty("key").GetString() == modKey);
+        if (entry.Type != ModConfig.ConfigType.Toggle || entry.DefaultValue is not true ||
+            toggle.GetProperty("type").GetString() != "toggle" || !toggle.GetProperty("defaultValue").GetBoolean())
+            throw new Exception("Missing enabled-by-default toggle");
+        foreach (var lang in new[] {"en", "zhs"}) {
+            if (string.IsNullOrWhiteSpace(entry.Labels[lang]) || string.IsNullOrWhiteSpace(entry.Descriptions[lang]) ||
+                toggle.GetProperty("label").GetProperty("langMap").GetProperty(lang).GetString() != entry.Labels[lang] ||
+                toggle.GetProperty("description").GetProperty("langMap").GetProperty(lang).GetString() != entry.Descriptions[lang])
+                throw new Exception($"Inconsistent toggle text for {lang}");
+        }
+        RitsuLibSettingsProvider.SetRitsuLibSettingValue(modKey, false);
+        ExpectRelics(true,false);
+        if (ModConfig.ModConfigApi.GetValue<bool>("RefreshShop",modKey)) throw new Exception("Toggle not mirrored to ModConfig");
+        break;
+    case "mods-disabled-read":
+        Expect(12,7,true); ExpectRelics(true,false);
+        RefreshShopConfig.Initialize(); RefreshShopConfig.RefreshFromModConfig();
+        ExpectRelics(true,false);
+        if (ModConfig.ModConfigApi.GetValue<bool>("RefreshShop",modKey)) throw new Exception("JSON did not override ModConfig default");
+        ModConfig.ModConfigApi.SetValue("RefreshShop","refresh_other_character_relics",false);
+        ExpectRelics(false,false);
+        ModConfig.ModConfigApi.SetValue("RefreshShop",modKey,true);
+        ExpectRelics(false,true);
+        break;
+    case "mods-enabled-read":
+        Legacy(); ModConfig.ModConfigApi.Stored[modKey] = false;
+        RefreshShopConfig.Initialize();
+        Expect(12,7,true); ExpectRelics(false,true);
+        break;
+    case "mods-import":
+        Legacy(); ModConfig.ModConfigApi.Stored[modKey] = false;
+        RefreshShopConfig.Initialize();
+        Expect(12,7,true); ExpectRelics(false,false);
+        break;
+    case "mods-import-read":
+        Expect(12,7,true); ExpectRelics(false,false);
+        RitsuLibSettingsProvider.SetRitsuLibSettingBool(modKey,true);
+        ExpectRelics(false,true);
+        break;
     default: throw new Exception("Unknown mode");
 }
 if (mode != "defaults" && mode != "corrupt") {
@@ -134,6 +188,7 @@ namespace ModConfig {
         public static Dictionary<string,object> Stored = new();
         private static Dictionary<string,object> values = new();
         private static Dictionary<string,ConfigEntry> entries = new();
+        public static ConfigEntry Entry(string key) => entries[key];
         public static T GetValue<T>(string modId,string key) => values.TryGetValue(key,out var val) ? (T)Convert.ChangeType(val,typeof(T)) : default;
         public static void SetValue(string modId,string key,object val) {
             values[key]=val;
@@ -161,7 +216,9 @@ $cases = @(
     @('clamp','clamp'), @('clamp','clamp-read'), @('corrupt','corrupt'),
     @('failure','write-failure'), @('failure','failure-read'), @('concurrent','concurrent'), @('concurrent','read'),
     @('other','other-enable'), @('other','other-read'), @('other','other-callback'), @('other','other-disabled-read'),
-    @('other-legacy','other-legacy')
+    @('other-legacy','other-legacy'),
+    @('mods','mods-upgrade'), @('mods','mods-disabled-read'), @('mods','mods-enabled-read'),
+    @('mods-import','mods-import'), @('mods-import','mods-import-read')
 )
 try {
     foreach ($case in $cases) {

@@ -53,7 +53,14 @@ internal static class RitsuLibSettingsProvider
                             RefreshShopConfig.KeyOtherCharacterRelics,
                             Texts.OtherRelicsLabel,
                             Texts.OtherRelicsDescription,
-                            DefaultValue: RefreshShopConfig.DefaultOtherCharacterRelics)
+                            DefaultValue: RefreshShopConfig.DefaultOtherCharacterRelics),
+                        new SettingEntryDefinition(
+                            RefreshShopConfig.KeyModRelics,
+                            "toggle",
+                            RefreshShopConfig.KeyModRelics,
+                            Texts.ModRelicsLabel,
+                            Texts.ModRelicsDescription,
+                            DefaultValue: RefreshShopConfig.DefaultModRelics)
                     })
             })
     };
@@ -76,6 +83,7 @@ internal static class RitsuLibSettingsProvider
             RefreshShopConfig.KeyCost => RefreshShopConfig.Cost,
             RefreshShopConfig.KeyRefillsPurchased => RefreshShopConfig.RefillsPurchased,
             RefreshShopConfig.KeyOtherCharacterRelics => RefreshShopConfig.OtherCharacterRelics,
+            RefreshShopConfig.KeyModRelics => RefreshShopConfig.ModRelics,
             _ => null
         };
     }
@@ -92,6 +100,7 @@ internal static class RitsuLibSettingsProvider
                 break;
             case RefreshShopConfig.KeyRefillsPurchased:
             case RefreshShopConfig.KeyOtherCharacterRelics:
+            case RefreshShopConfig.KeyModRelics:
                 SetRitsuLibSettingBool(key, Convert.ToBoolean(value));
                 break;
         }
@@ -126,6 +135,7 @@ internal static class RitsuLibSettingsProvider
         {
             RefreshShopConfig.KeyRefillsPurchased => RefreshShopConfig.RefillsPurchased,
             RefreshShopConfig.KeyOtherCharacterRelics => RefreshShopConfig.OtherCharacterRelics,
+            RefreshShopConfig.KeyModRelics => RefreshShopConfig.ModRelics,
             _ => false
         };
     }
@@ -136,6 +146,8 @@ internal static class RitsuLibSettingsProvider
             RefreshShopConfig.SetRefillsPurchasedFromRitsuLib(value);
         else if (key == RefreshShopConfig.KeyOtherCharacterRelics)
             RefreshShopConfig.SetOtherCharacterRelicsFromRitsuLib(value);
+        else if (key == RefreshShopConfig.KeyModRelics)
+            RefreshShopConfig.SetModRelicsFromRitsuLib(value);
     }
 
     /// <summary>
@@ -168,6 +180,10 @@ internal static class RitsuLibSettingsProvider
         public static readonly LocalizedText OtherRelicsDescription = new(
             "Include unlocked relics from other characters when refreshing. Disabled by default.",
             "刷新时加入其他角色已解锁的遗物。默认关闭。");
+        public static readonly LocalizedText ModRelicsLabel = new("Allow Modded Relics", "允许刷出第三方 Mod 遗物");
+        public static readonly LocalizedText ModRelicsDescription = new(
+            "Include relics added by other mods when refreshing. Character restrictions still apply. Enabled by default.",
+            "刷新时加入其他 Mod 提供的遗物，仍受角色限制。默认开启。");
 
         public static readonly LocalizedText RefillsPurchasedDescription = new(
             "If enabled, refreshing restocks purchased slots. If disabled, only un-purchased slots are re-rolled.",

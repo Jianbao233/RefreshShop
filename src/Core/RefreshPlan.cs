@@ -74,50 +74,39 @@ internal sealed class RefreshPlan
 
     private void Relics(object inventory, object shadow, object player, object rng, bool refill)
     {
-        var characterPool = GameApi.Get(GameApi.Get(player, "Character"), "RelicPool");
-        var db = GameApi.Type("Models.ModelDb");
-        var sharedType = GameApi.Type("Models.RelicPools.SharedRelicPool");
-        var shared = db.GetMethod("RelicPool").MakeGenericMethod(sharedType).Invoke(null, null);
-        var unlocks = GameApi.Get(player, "UnlockState");
-        var characterPools = GameApi.Items(GameApi.Get(db, "CharacterRelicPools")).ToHashSet();
-        // Content frameworks can append standalone shared pools to AllRelicPools.
-        // Exclude other characters and vanilla special-purpose pools (ancients, events, etc.).
-        var modSharedPools = GameApi.Items(GameApi.Get(db, "AllRelicPools"))
-            .Where(p => p.GetType().Assembly != db.Assembly && !characterPools.Contains(p));
-        var selectedCharacterPools = RefreshShopConfig.OtherCharacterRelics
-            ? characterPools : new[] { characterPool }.ToHashSet();
-        var pool = selectedCharacterPools.Append(shared).Concat(modSharedPools).Distinct()
-            .SelectMany(p => GameApi.Items(GameApi.Call(p, "GetUnlockedRelics", unlocks)))
-            .Where(r => (bool)GameApi.Get(r, "IsAllowedInShops") && (bool)GameApi.Call(r, "IsAllowed", _runState)
-                && !BlacklistBridge.IsBanned("Relic", r)).DistinctBy(GameApi.Id).ToArray();
+        var pool = RelicCandidates.Collect(player, _runState);
         var used = GameApi.Items(GameApi.Get(player, "Relics")).Select(GameApi.Id).ToHashSet();
         var originals = GameApi.Items(GameApi.Get(inventory, "RelicEntries"));
         var copies = GameApi.Items(GameApi.Get(shadow, "RelicEntries"));
+        var rarityType = GameApi.Property(GameApi.Type("Models.RelicModel"), "Rarity").PropertyType;
         for (int i = 0; i < copies.Length; i++)
         {
             var entry = copies[i];
             if (!refill && !(bool)GameApi.Get(entry, "IsStocked")) continue;
             // The third normal merchant slot remains Shop even after it has been purchased.
-            var rarityType = GameApi.Property(GameApi.Type("Models.RelicModel"), "Rarity").PropertyType;
             var oldModel = GameApi.Get(entry, "Model");
-            var shopSlot = i == 2 || (oldModel != null && GameApi.Get(oldModel, "Rarity").ToString() == "Shop");
+            var shopSlot = i == 2 || RelicCandidates.IsShopRelic(oldModel);
             var rarity = shopSlot ? Enum.Parse(rarityType, "Shop")
                 : GameApi.Call(GameApi.Type("Factories.RelicFactory"), "RollRarity", rng);
             // Later slots may keep their existing relic if their own rarity has no candidates.
             var reserved = copies.Skip(i + 1).Select(e => GameApi.Get(e, "Model"))
                 .Where(r => r != null).Select(GameApi.Id).ToHashSet();
-            var candidates = pool.Where(r => !used.Contains(GameApi.Id(r)) && !reserved.Contains(GameApi.Id(r))
-                && GameApi.Get(r, "Rarity").Equals(rarity)).ToArray();
-            if (candidates.Length == 0)
+            var candidates = pool.Where(r => !used.Contains(r.Id) && !reserved.Contains(r.Id)
+                && r.Rarity.Equals(rarity)).ToList();
+            while (candidates.Count > 0)
             {
-                if (oldModel != null) used.Add(GameApi.Id(oldModel));
-                continue;
+                var index = (int)GameApi.Call(rng, "NextInt", candidates.Count);
+                var chosen = candidates[index];
+                // Never retry a broken model in this roll, even for a later slot.
+                used.Add(chosen.Id);
+                if (RelicCandidates.TryPopulate(entry, chosen.Model))
+                {
+                    Add(originals[i], entry, "Model");
+                    break;
+                }
+                candidates.RemoveAt(index);
             }
-            var chosen = candidates[(int)GameApi.Call(rng, "NextInt", candidates.Length)];
-            used.Add(GameApi.Id(chosen));
-            GameApi.Set(entry, "Model", GameApi.Call(chosen, "ToMutable"));
-            GameApi.Call(entry, "CalcCost");
-            Add(originals[i], entry, "Model");
+            if (candidates.Count == 0 && oldModel != null) used.Add(GameApi.Id(oldModel));
         }
     }
 

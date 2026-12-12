@@ -51,11 +51,20 @@ internal static partial class RefreshShopConfig
             descEn: "Include unlocked relics from other characters when refreshing. Disabled by default.",
             descZhs: "刷新时加入其他角色已解锁的遗物。默认关闭。",
             defaultValue: DefaultOtherCharacterRelics);
-        var entries = Array.CreateInstance(entryType, 4);
+
+        var modRelicsEntry = BuildToggleEntry(entryType, typeEnum,
+            KeyModRelics,
+            labelEn: "Allow Modded Relics",
+            labelZhs: "允许刷出第三方 Mod 遗物",
+            descEn: "Include relics added by other mods when refreshing. Character restrictions still apply. Enabled by default.",
+            descZhs: "刷新时加入其他 Mod 提供的遗物，仍受角色限制。默认开启。",
+            defaultValue: DefaultModRelics);
+        var entries = Array.CreateInstance(entryType, 5);
         entries.SetValue(maxUsesEntry, 0);
         entries.SetValue(costEntry, 1);
         entries.SetValue(refillEntry, 2);
         entries.SetValue(otherRelicsEntry, 3);
+        entries.SetValue(modRelicsEntry, 4);
 
         var displayNames = new Dictionary<string, string>
         {
@@ -91,6 +100,7 @@ internal static partial class RefreshShopConfig
         if (_hasCost) TrySetModConfigValue(KeyCost, Cost.ToString());
         if (_hasRefillsPurchased) TrySetModConfigValue(KeyRefillsPurchased, RefillsPurchased);
         if (_hasOtherCharacterRelics) TrySetModConfigValue(KeyOtherCharacterRelics, OtherCharacterRelics);
+        if (_hasModRelics) TrySetModConfigValue(KeyModRelics, ModRelics);
         RefreshShopLog.Info($"Registered config (maxUses={MaxUses}, cost={Cost}, refill={RefillsPurchased}).");
     }
 

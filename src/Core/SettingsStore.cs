@@ -66,6 +66,11 @@ internal static partial class RefreshShopConfig
                 OtherCharacterRelics = dto.OtherCharacterRelics.Value;
                 _hasOtherCharacterRelics = true;
             }
+            if (dto.ModRelics.HasValue)
+            {
+                ModRelics = dto.ModRelics.Value;
+                _hasModRelics = true;
+            }
 
             RefreshShopLog.Info(
                 $"Settings loaded: maxUses={MaxUses}, cost={Cost}, refill={RefillsPurchased}. Path={path}");
@@ -92,6 +97,7 @@ internal static partial class RefreshShopConfig
                     Cost = _hasCost ? Cost : null,
                     RefillsPurchased = _hasRefillsPurchased ? RefillsPurchased : null,
                     OtherCharacterRelics = _hasOtherCharacterRelics ? OtherCharacterRelics : null,
+                    ModRelics = _hasModRelics ? ModRelics : null,
                 };
                 var json = JsonSerializer.Serialize(dto, new JsonSerializerOptions
                 {
@@ -128,6 +134,9 @@ internal static partial class RefreshShopConfig
 
         [JsonPropertyName("refresh_other_character_relics")]
         public bool? OtherCharacterRelics { get; set; }
+
+        [JsonPropertyName(KeyModRelics)]
+        public bool? ModRelics { get; set; }
     }
 
 }
