@@ -106,8 +106,9 @@ public partial class RefreshShopButton : Control
         {
             GameApi.Call(_inventoryNode, "BlockInput");
             UpdateDisplay();
-            _refreshFailed = !await ShopRefreshService.RefreshAsync(_inventory);
-            if (!_refreshFailed && GodotObject.IsInstanceValid(_inventoryNode)) RefreshVisuals(_inventoryNode);
+            var refreshed = await ShopRefreshService.RefreshAsync(_inventory);
+            _refreshFailed = !refreshed && ShopRefreshService.LastFailure(_inventory) != null;
+            if (refreshed && GodotObject.IsInstanceValid(_inventoryNode)) RefreshVisuals(_inventoryNode);
         }
         catch (Exception ex)
         {

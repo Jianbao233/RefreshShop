@@ -32,12 +32,13 @@ internal static class ShopRefreshService
         object player = null, history = null;
         int goldBefore = 0, spentBefore = 0;
         bool paymentStarted = false, committed = false, purchaseLock = false;
+        IDisposable vote = null;
         try
         {
             player = GameApi.Player(inventory);
             if (!GameApi.IsLocal(player)) throw new InvalidOperationException("Only the local player's inventory can be refreshed.");
             if (GameApi.UsesMerchantPurchaseSync && (bool)GameApi.Get(inventory, "IsBlitzShop")) return false;
-            if (!GameApi.CanUseMerchantResults) return false;
+            if (!GameApi.CanUseMerchantResults || MerchantVoteGuard.IsLeaving(GameApi.RunManager)) return false;
             if (GameApi.UsesMerchantPurchaseSync)
             {
                 purchaseLock = (bool)GameApi.Call(inventory, "TryBeginPurchase");
@@ -46,11 +47,17 @@ internal static class ShopRefreshService
             RefreshCounter.Bind(inventory);
             if (!RefreshCounter.CanRefresh()) return false;
             var cost = RefreshShopConfig.Cost;
-            goldBefore = GameApi.Gold(player);
-            if (goldBefore < cost) return false;
+            if (GameApi.Gold(player) < cost) return false;
             var manager = GameApi.RunManager;
             var net = GameApi.Get(manager, "NetService");
             if (!(bool)GameApi.Get(net, "IsConnected")) throw new InvalidOperationException("Not connected to the run.");
+            stage = "vote";
+            vote = await MerchantVoteGuard.AcquireAsync(net);
+            if (vote == null || !GameApi.IsLocal(player)) return false;
+            RefreshCounter.Bind(inventory);
+            goldBefore = GameApi.Gold(player);
+            if (!RefreshCounter.CanRefresh() || RefreshShopConfig.Cost != cost || goldBefore < cost) return false;
+            stage = "preflight";
             var sync = GameApi.Get(manager, "RewardSynchronizer") ?? throw new InvalidOperationException("Reward synchronizer unavailable.");
             var syncGold = GameApi.Method(sync.GetType(), "SyncLocalGoldLost", typeof(int));
             var goldLoss = GameApi.Type("Entities.Gold.GoldLossType");
@@ -106,8 +113,12 @@ internal static class ShopRefreshService
         }
         finally
         {
-            if (purchaseLock) GameApi.Call(inventory, "EndPurchase");
-            state.Busy = false;
+            try { vote?.Dispose(); }
+            finally
+            {
+                state.Busy = false;
+                if (purchaseLock) GameApi.Call(inventory, "EndPurchase");
+            }
         }
     }
 }

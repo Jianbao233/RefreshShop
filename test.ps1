@@ -19,6 +19,7 @@ foreach ($file in Get-ChildItem -LiteralPath $GameDataDir -Filter '*.dll') {
 }
 $output = Join-Path ([IO.Path]::GetTempPath()) ('RefreshShopNativeTests-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $output | Out-Null
+$runDir = & (Join-Path $testDir 'New-TestProject.ps1') -Project $testDir -Output $output
 $previousReport = $env:REFRESHSHOP_TEST_REPORT
 $previousPack = $env:REFRESHSHOP_GAME_PACK
 $previousBin = $env:REFRESHSHOP_TEST_BIN
@@ -27,7 +28,7 @@ try {
     $env:REFRESHSHOP_GAME_PACK = Join-Path $GameDir 'SlayTheSpire2.pck'
     $env:REFRESHSHOP_TEST_REPORT = Join-Path $output 'results.json'
     $log = Join-Path $output 'godot.log'
-    $process = Start-Process -FilePath $GodotExe -ArgumentList @('--path',('"'+$testDir+'"'),'--headless','--audio-driver','Dummy','--log-file',('"'+$log+'"')) -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath $GodotExe -ArgumentList @('--path',('"'+$runDir+'"'),'--headless','--audio-driver','Dummy','--log-file',('"'+$log+'"')) -WindowStyle Hidden -PassThru
     if (!$process.WaitForExit(60000)) { Stop-Process -Id $process.Id; throw "Test timed out: $log" }
     if (!(Test-Path -LiteralPath $env:REFRESHSHOP_TEST_REPORT)) { throw "No report: $log" }
     $result = Get-Content -LiteralPath $env:REFRESHSHOP_TEST_REPORT -Raw | ConvertFrom-Json
@@ -39,5 +40,6 @@ try {
     }
     if ($unexpected) { $unexpected | ForEach-Object Line; throw "Unexpected runtime errors: $log" }
     if (!$result.pass -or $process.ExitCode -ne 0) { throw "Native tests failed: $log" }
+    Write-Host "Evidence: $output"
 }
 finally { $env:REFRESHSHOP_TEST_REPORT = $previousReport; $env:REFRESHSHOP_GAME_PACK = $previousPack; $env:REFRESHSHOP_TEST_BIN = $previousBin }

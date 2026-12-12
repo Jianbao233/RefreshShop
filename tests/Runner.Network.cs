@@ -33,6 +33,7 @@ public partial class Runner
             GameApi.Set(manager, "AscensionManager", (MegaCrit.Sts2.Core.Entities.Ascension.AscensionManager)CreateAscension(run));
             GameApi.Set(manager, "NetService", net);
             GameApi.Set(manager, "RewardSynchronizer", sync);
+            var map = InstallMapVotes(net, run);
             player.Gold = replica.Gold = 2000;
             RefreshShopConfig.SetCostFromRitsuLib(25);
             RefreshShopConfig.SetMaxUsesFromRitsuLib(5);
@@ -65,21 +66,51 @@ public partial class Runner
             Check(replica.Relics.Any(r => r.Id == relicId) && player.Gold == replica.Gold, "relic and cost agree on vanilla receiver");
             _passed.Add(side + " only installation: native gold/card packet roundtrip and peer application");
 
-            // Inject a factory failure after relic planning: no live mutation/charge/use/message.
             var before = Items(inventory); var gold = player.Gold; var messages = net.Sent.Count;
             RefreshCounter.Bind(inventory); var remaining = RefreshCounter.RemainingUses;
+            if (map != null)
+            {
+                // Pause the native acknowledgement without blocking the game thread.
+                // The real two-process test covers the successful withdrawal path.
+                foreach (bool buy in new[] { false, true })
+                {
+                    var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    GameApi.Write(map, "_pendingWithdrawal", ack);
+                    var pending = buy ? Purchase(inventory, inventory.CharacterCardEntries[1])
+                        : ShopRefreshService.RefreshAsync(inventory);
+                    Check(!pending.IsCompleted && Items(inventory) == before && player.Gold == gold,
+                        "no changes while withdrawal is pending");
+                    CheckVoteHold(map, true);
+                    net.IsConnected = false;
+                    try
+                    {
+                        GameApi.Call(map, "ResolvePendingWithdrawal", true);
+                        Check(!await pending, "disconnect before acknowledgement cancels operation");
+                    }
+                    finally { net.IsConnected = true; }
+                    CheckVoteHold(map, false);
+                    Check(Items(inventory) == before && player.Gold == gold && net.Sent.Count == messages
+                        && RefreshCounter.RemainingUses == remaining && ShopRefreshService.IsAvailable(inventory),
+                        "cancelled operation does not charge, send or block retry");
+                }
+                _passed.Add(side + " disconnect during withdrawal cancels refresh and purchase");
+            }
+
+            // Inject a factory failure after relic planning: no live mutation/charge/use/message.
             var h = new Harmony("RefreshShop.Tests.Failure");
             var target = typeof(MerchantPotionEntry).GetMethod("CalcCost");
             h.Patch(target, prefix: new HarmonyMethod(typeof(Runner).GetMethod(nameof(FailFactory), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
             try { Check(!await ShopRefreshService.RefreshAsync(inventory), "factory failure rejected"); }
             finally { h.UnpatchAll(h.Id); }
             Check(Items(inventory) == before && player.Gold == gold && net.Sent.Count == messages, "factory failure atomic");
+            CheckVoteHold(map, false);
             Check(RefreshCounter.RemainingUses == remaining && Rng(player) == rngBefore, "failure preserves count/RNG");
 
             h.Patch(typeof(PlayerCmd).GetMethod("LoseGold"), prefix: new HarmonyMethod(typeof(Runner).GetMethod(nameof(FailPayment), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)));
             try { Check(!await ShopRefreshService.RefreshAsync(inventory), "failed async payment rejected"); }
             finally { h.UnpatchAll(h.Id); }
             Check(Items(inventory) == before && player.Gold == gold && net.Sent.Count == messages && RefreshCounter.RemainingUses == remaining, "payment failure rolled back");
+            CheckVoteHold(map, false);
             _passed.Add(side + " failure atomicity: native factory and async payment");
 
             _paymentGate = new TaskCompletionSource();
@@ -88,8 +119,10 @@ public partial class Runner
             {
                 var pending = ShopRefreshService.RefreshAsync(inventory);
                 Check(!pending.IsCompleted && !await ShopRefreshService.RefreshAsync(inventory), "in-flight refresh rejects second click");
+                CheckVoteHold(map, true);
                 _paymentGate.SetResult();
                 Check(await pending, "first refresh completes once");
+                CheckVoteHold(map, false);
                 Check(net.Sent.Count == messages + 1, "one message after delayed payment");
             }
             finally { h.UnpatchAll(h.Id); }
@@ -97,6 +130,7 @@ public partial class Runner
 
             net.FailSend = true;
             Check(await ShopRefreshService.RefreshAsync(inventory), "ambiguous send keeps local commit");
+            CheckVoteHold(map, false);
             Check(player.Gold == gold - 25 && RefreshCounter.RemainingUses == remaining - 1, "send failure never refunds committed charge");
             Check(!await ShopRefreshService.RefreshAsync(inventory) && net.Sent.Count == messages, "no retry after ambiguous send");
             _passed.Add(side + " send failure is blocked without duplicate charge/retry");

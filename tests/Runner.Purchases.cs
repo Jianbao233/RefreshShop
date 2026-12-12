@@ -14,6 +14,23 @@ using RefreshShop;
 
 public partial class Runner
 {
+    // Older builds construct MerchantSynchronizer without a map synchronizer.
+    // These tests never vote. The two-process tests supply the real action queue.
+    private static object InstallMapVotes(TestNet net, RunState run)
+    {
+        var type = GameApi.Find("MegaCrit.Sts2.Core.Multiplayer.Game.MapSelectionSynchronizer");
+        if (type?.GetMethod("HoldLocalVote", Type.EmptyTypes) == null) return null;
+        var map = Activator.CreateInstance(type, net, null, run);
+        GameApi.Set(RunManager.Instance, "MapSelectionSynchronizer", map);
+        return map;
+    }
+
+    private void CheckVoteHold(object map, bool expected)
+    {
+        if (map != null)
+            Check((int)GameApi.Read(map, "_localVoteHolds") == (expected ? 1 : 0), "native vote hold lifetime");
+    }
+
     private async Task PurchaseBoundaries()
     {
         var player = Player.CreateForNewRun<Ironclad>(UnlockState.all, 11);
@@ -34,14 +51,27 @@ public partial class Runner
         h.PatchAll(typeof(GameApi).Assembly);
         try
         {
+            var map = InstallMapVotes(net, run);
+            var buffer = new RunLocationTargetedMessageBuffer(net);
             using var merchant = (IDisposable)Activator.CreateInstance(GameApi.Type("Multiplayer.Game.MerchantSynchronizer"),
-                net, run, new RunLocationTargetedMessageBuffer(net));
+                map == null ? new object[] { net, run, buffer } : new object[] { net, run, buffer, map, null });
+            GameApi.Set(manager, "MerchantSynchronizer", merchant);
             GameApi.Call(merchant, "OnMerchantEntered", (object)null);
             var untouched = GameApi.Call(merchant, "GetInventoryFor", player);
             var nativeCard = GameApi.Items(GameApi.Get(untouched, "CharacterCardEntries"))[0];
             Check(await (Task<bool>)GameApi.Call(merchant, "PurchaseLocalEntry", nativeCard), "unrefreshed inventory uses native purchase endpoint");
             Check(net.Sent.Count == 1 && net.Sent[0].GetType().Name == "MerchantEntryPurchasedMessage", "unrefreshed purchase retains native entry message");
             net.Sent.Clear(); player.Gold = 2000;
+            if (map != null)
+            {
+                GameApi.Call(merchant, "BeforeLocalMerchantExited");
+                var count = net.Sent.Count;
+                Check(!await ShopRefreshService.RefreshAsync(inventory) && !await Purchase(inventory, inventory.CharacterCardEntries[0]),
+                    "leaving merchant refuses both operations");
+                Check(player.Gold == 2000 && net.Sent.Count == count, "exit does not charge or send results");
+                GameApi.Call(merchant, "SetMerchantInventory", player, inventory);
+                net.Sent.Clear();
+            }
             Check(await ShopRefreshService.RefreshAsync(inventory), "bridge inventory refreshed");
             var blitz = GameApi.Call(typeof(MerchantInventory), "CreateForBlitzMerchant", player);
             RefreshCounter.Bind(blitz);
@@ -93,8 +123,10 @@ public partial class Runner
             {
                 var pending = Purchase(inventory, card);
                 Check(!pending.IsCompleted && !await Purchase(inventory, card) && !await ShopRefreshService.RefreshAsync(inventory), "in-flight purchase excludes repeat purchase and refresh");
+                CheckVoteHold(map, true);
                 _paymentGate.SetResult();
                 Check(await pending && net.Sent.Count == messages + 2, "pending purchase sends exactly one cost and item");
+                CheckVoteHold(map, false);
             }
             finally { delayed.UnpatchAll(delayed.Id); }
             Check(!card.IsStocked, "native purchase empties card slot");
@@ -122,6 +154,7 @@ public partial class Runner
                 try { await Purchase(inventory, card); }
                 catch { failed = true; }
                 Check(failed && !ShopRefreshService.IsAvailable(inventory), "purchase send failure blocks inventory");
+                CheckVoteHold(map, false);
                 var gold = player.Gold;
                 var count = player.Deck.Cards.Count;
                 Check(!await Purchase(inventory, card) && !await ShopRefreshService.RefreshAsync(inventory), "ambiguous purchase cannot retry or refresh");
@@ -133,6 +166,10 @@ public partial class Runner
             Check(net.Sent.All(m => m is GoldLostMessage || m is RewardObtainedMessage), "adapted purchase emits only native result messages");
             _passed.Add("new merchant boundaries: concurrent/transition/disconnected/full slots/native failure events/partial send");
         }
-        finally { h.UnpatchAll(h.Id); }
+        finally
+        {
+            GameApi.Set(manager, "MerchantSynchronizer", null);
+            h.UnpatchAll(h.Id);
+        }
     }
 }
